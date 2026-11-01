@@ -1,5 +1,11 @@
 # Deploy — Dream Trader
 
+> **Deprecated on main-node 2026-09-28.** Every Dream Trader unit is masked;
+> the database, market data and releases are retained. See
+> [retire-dream-trader.md](retire-dream-trader.md) for what's left on the
+> server and the migration/cleanup procedure. The rest of this page describes
+> the setup as it ran.
+
 Dream Trader (paper-trading bot: Go runner/worker/watchdog + a Python/FastAPI
 stats engine) runs natively on main-node under a dedicated `dream-trader`
 system user — no container, same pattern as CinemaFred. Its Postgres database

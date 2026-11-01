@@ -55,6 +55,8 @@ in
     with subtest("site is served"):
         machine.succeed(f"curl -sf {base}/ | grep -q 'Alfred Ricker'")
         machine.succeed(f"curl -sf {base}/assets/css/site.css > /dev/null")
+        machine.succeed(f"curl -sf {base}/blog.html | grep -q 'Texas Hold'")
+        assert status("/no-such-page") == 404
 
     with subtest("missing album folders don't take the site down"):
         assert status("/api/music/random") == 503
@@ -77,7 +79,7 @@ in
         # Private.mp3 is 0600, so the sandboxed service can't read it and skips it.
         assert set(seen) == {"One", "Two", "Three"}, seen.keys()
         one, three = seen["One"], seen["Three"]
-        assert one["artist"] == "as light fell", one
+        assert "artist" not in one, one  # the files are tagged, but the player doesn't show it
         assert one["album"] == "Album A" and one["year"] == 2021 and one["track"] == 1, one
         machine.succeed("journalctl -u portfolio.service | grep -q 'skipped 1 file'")
 

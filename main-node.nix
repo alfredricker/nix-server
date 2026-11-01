@@ -4,7 +4,20 @@
 # cinemafred HLS origin. Not a GlusterFS peer — data lives on local storage.
 
 {
+  # Dream Trader is deprecated on this host (2026-09-28); it would move to
+  # another server if the project resumes. The module stays imported so its
+  # user, secret and database roles keep existing, but every unit is masked, so
+  # `switch` stops them and nothing can start them. The database, market data
+  # and releases are retained for migration: see docs/retire-dream-trader.md.
   imports = [ ./dream-trader ];
+  systemd.services."dream-trader".enable                = false;
+  systemd.services."dream-trader-failure-alert".enable  = false;
+  systemd.services."dream-trader-pystats".enable        = false;
+  systemd.services."dream-trader-discord-bridge".enable = false;
+  systemd.services."dream-trader-secrets".enable        = false;
+  systemd.services."dream-trader-db-passwords".enable   = false;
+  systemd.services."dream-trader-db-backup".enable      = false;
+  systemd.timers."dream-trader-db-backup".enable        = false;
 
   # ── Storage ───────────────────────────────────────────────────────────────
   fileSystems."/data" = {
@@ -207,10 +220,15 @@
         export DATABASE_URL="postgresql://cinemafred:$(cat /run/secrets/postgres-cinemafred-password)@127.0.0.1/cinemafred"
         # Persistent secret outside the Nix store. First rollout intentionally
         # invalidates legacy tokens signed with the old fallback secret.
-        umask 077
-        if [ ! -s /var/lib/cinemafred/jwt-secret ]; then
-          ${pkgs.openssl}/bin/openssl rand -hex 32 > /var/lib/cinemafred/jwt-secret
-        fi
+        # umask 077 applies only inside the subshell. Posters and subtitles the
+        # app writes must stay readable by Nginx.
+        (
+          umask 077
+          if [ ! -s /var/lib/cinemafred/jwt-secret ]; then
+            ${pkgs.openssl}/bin/openssl rand -hex 32 > /var/lib/cinemafred/jwt-secret
+          fi
+        )
+        umask 022
         export JWT_SECRET="$(cat /var/lib/cinemafred/jwt-secret)"
         export LD_LIBRARY_PATH="${pkgs.openssl.out}/lib"
         exec ${pkgs.nodejs}/bin/node server.js

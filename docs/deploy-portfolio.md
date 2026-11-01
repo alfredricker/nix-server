@@ -57,12 +57,17 @@ nixos-rebuild switch --flake .#main-node --target-host root@main-node
 The tunnel, its secret and the ingress rule are already in `main-node.nix`. The
 ingress only accepts `^/api/music/`, so the tunnel can't serve anything else.
 
-1. Create the tunnel and its DNS record (from your machine):
+1. Create the tunnel (from your machine) and its DNS record:
 
    ```bash
    cloudflared tunnel create portfolio
-   cloudflared tunnel route dns portfolio music-origin.alfredricker.com
    ```
+
+   Don't use `cloudflared tunnel route dns` for this one: it always writes to the zone
+   `~/.cloudflared/cert.pem` was issued for (rickermedia.com), so it would create
+   `music-origin.alfredricker.com.rickermedia.com`. Instead, in the dashboard, add to the
+   alfredricker.com zone: CNAME `music-origin` → `<tunnel-id>.cfargotunnel.com`, Proxied.
+   (`cloudflared tunnel list` shows the tunnel id.)
 
 2. Encrypt the credentials JSON that `tunnel create` wrote to
    `~/.cloudflared/<tunnel-id>.json`, then track it so the flake can see it:

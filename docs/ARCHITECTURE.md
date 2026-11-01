@@ -20,6 +20,10 @@ Docmost is retired from the desired configuration; its notes were migrated
 to the local ML Obsidian vault. Its database and uploads are retained for
 recovery. See [Docmost retirement](retire-docmost.md).
 
+Dream Trader is deprecated here and will move to another server if it resumes.
+Its units are masked; its database, `/data/financial` market data and releases
+are retained until migration. See [Dream Trader retirement](retire-dream-trader.md).
+
 Local data layout:
 
 ```
