@@ -4,21 +4,6 @@
 # cinemafred HLS origin. Not a GlusterFS peer — data lives on local storage.
 
 {
-  # Dream Trader is deprecated on this host (2026-09-28); it would move to
-  # another server if the project resumes. The module stays imported so its
-  # user, secret and database roles keep existing, but every unit is masked, so
-  # `switch` stops them and nothing can start them. The database, market data
-  # and releases are retained for migration: see docs/retire-dream-trader.md.
-  imports = [ ./dream-trader ];
-  systemd.services."dream-trader".enable                = false;
-  systemd.services."dream-trader-failure-alert".enable  = false;
-  systemd.services."dream-trader-pystats".enable        = false;
-  systemd.services."dream-trader-discord-bridge".enable = false;
-  systemd.services."dream-trader-secrets".enable        = false;
-  systemd.services."dream-trader-db-passwords".enable   = false;
-  systemd.services."dream-trader-db-backup".enable      = false;
-  systemd.timers."dream-trader-db-backup".enable        = false;
-
   # ── Storage ───────────────────────────────────────────────────────────────
   fileSystems."/data" = {
     device  = "/dev/disk/by-id/ata-WDC_WD140EDGZ-11CMYA0_T1G4XKUN-part1";
@@ -46,22 +31,16 @@
       ExecStart       = "${pkgs.hdparm}/bin/hdparm -B 255 -S 0 /dev/disk/by-id/ata-WDC_WD140EDGZ-11CMYA0_T1G4XKUN";
     };
   };
-  # Retired Docmost: existing database and /data/docmost are retained for recovery.
-  # Export and backup before deploying this retirement; see docs/retire-docmost.md.
   # ── PostgreSQL ────────────────────────────────────────────────────────────
   services.postgresql = {
     enable  = true;
     package = pkgs.postgresql_16;
     settings.listen_addresses = lib.mkForce "*";
     # Keep the retired Docmost database/role available for recovery.
-    ensureDatabases = [ "cinemafred" "docmost" "dreamtrader" ];
+    ensureDatabases = [ "cinemafred" "dreamtrader" ];
     ensureUsers = [
       {
         name             = "cinemafred";
-        ensureDBOwnership = true;
-      }
-      {
-        name             = "docmost";
         ensureDBOwnership = true;
       }
       # dream-trader's four-role least-privilege topology. The owner has to be
@@ -88,8 +67,6 @@
     local   cinemafred  cinemafred                    peer
     host    cinemafred  cinemafred  127.0.0.1/32      scram-sha-256
     host    cinemafred  cinemafred  100.64.0.0/10     scram-sha-256
-    local   docmost     docmost                       peer
-    host    docmost     docmost     127.0.0.1/32      scram-sha-256
     # dream-trader: the runner/worker/watchdog units are local to this host and
     # connect over loopback; the 100.64.0.0/10 line is what lets the desktop
     # Wails app reach the database over Tailscale. Scoped to the one database,
@@ -386,7 +363,7 @@
   # `prisma migrate deploy` against the cinemafred database.
   # uv is only used for the one-time (and per-deploy) pystats venv setup —
   # see docs/deploy-dream-trader.md.
-  environment.systemPackages = with pkgs; [ git nodejs openssl uv ];
+  environment.systemPackages = with pkgs; [ git nodejs openssl uv ripgrep dust top ];
 
   # ── Static IP ─────────────────────────────────────────────────────────────
   networking.interfaces.eno1.ipv4.addresses = [{
