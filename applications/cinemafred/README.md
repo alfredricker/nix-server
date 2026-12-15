@@ -1,6 +1,6 @@
 # Deploy — CinemaFred App
 
-The cinemafred Next.js app runs as a systemd service on main-node, built with
+The cinemafred Next.js app runs as a systemd service on media-node, built with
 `output: 'standalone'` and served on port 3000. `cinemafred.com` routes to it via
 a Cloudflare Tunnel.
 
@@ -25,7 +25,7 @@ nix run github:ryantm/agenix -- -e cloudflare-tunnel-cinemafred-app.age
 #### 2. Deploy NixOS config
 
 ```bash
-nixos-rebuild switch --flake .#main-node --target-host root@10.0.0.64
+nixos-rebuild switch --flake .#media-node --target-host root@10.0.0.64
 ```
 
 This creates the `cinemafred` user, `/srv/cinemafred/`, `/run/cinemafred/`, and
@@ -35,7 +35,7 @@ deployed in the next step.
 #### 3. Run Prisma migrations
 
 ```bash
-ssh fred@main-node
+ssh fred@media-node
 export DB_PASS=$(sudo cat /run/secrets/postgres-cinemafred-password)
 DATABASE_URL="postgresql://cinemafred:$DB_PASS@127.0.0.1/cinemafred" \
   npx prisma migrate deploy --schema /srv/cinemafred/prisma/schema.prisma
@@ -52,14 +52,14 @@ Run from the cinemafred repo (`../cinemafred/`):
 ```
 
 This cleans `.next`, builds inside `nix-shell` (for correct Prisma engine paths),
-rsyncs to main-node, and restarts the service. The standalone build bundles its
+rsyncs to media-node, and restarts the service. The standalone build bundles its
 own `node_modules` — no `npm install` needed on the server.
 
 Check it started cleanly:
 
 ```bash
-ssh fred@main-node systemctl status cinemafred
-ssh fred@main-node journalctl -u cinemafred -n 50
+ssh fred@media-node systemctl status cinemafred
+ssh fred@media-node journalctl -u cinemafred -n 50
 ```
 
 ---
@@ -69,7 +69,7 @@ ssh fred@main-node journalctl -u cinemafred -n 50
 | Component | Details |
 |---|---|
 | App | Next.js standalone, `node .next/standalone/server.js`, port 3000 |
-| Database | PostgreSQL 16 on main-node, `127.0.0.1/cinemafred` |
+| Database | PostgreSQL 16 on media-node, `127.0.0.1/cinemafred` |
 | Media | Nginx on port 8080, serving `/data/cinemafred/` |
 | Public URL | `cinemafred.com` → Cloudflare Tunnel `cinemafred-app` → port 3000 |
 | Media origin | `cinemafred-origin.rickermedia.com` → Cloudflare Tunnel → Nginx port 8080 |

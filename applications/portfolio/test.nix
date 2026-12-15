@@ -1,4 +1,4 @@
-# VM test for portfolio.nix: boots the service against generated albums and checks
+# VM test for the portfolio module (default.nix): boots the service against generated albums and checks
 # the site, the random-track API, seeking (Range requests), cover art and the sandbox.
 #
 #   nix build .#checks.x86_64-linux.portfolio -L
@@ -25,13 +25,20 @@ in
   name = "portfolio";
 
   nodes.machine = { pkgs, ... }: {
-    imports = [ ../portfolio.nix ];
-    services.portfolio = {
+    imports = [
+      ./default.nix
+      # default.nix declares its tunnel through this option, which applications/tunnels.nix
+      # normally defines. The test runs no tunnel, so a stand-in is enough.
+      ({ lib, ... }: {
+        options.cluster.tunnels = lib.mkOption { type = lib.types.attrsOf lib.types.anything; default = { }; };
+      })
+    ];
+    applications.portfolio = {
       enable    = true;
       package   = portfolioPackage;
       musicDirs = [ "/data/music/album_a" "/data/music/album_b" "/data/music/renamed_album" ];
     };
-    # Same ownership as main-node: only jellyfin (and its group) can enter /data/music.
+    # Same ownership as media-node: only jellyfin (and its group) can enter /data/music.
     users.users.jellyfin = { isSystemUser = true; group = "jellyfin"; };
     users.groups.jellyfin = { };
     environment.systemPackages = [ pkgs.curl ];

@@ -1,29 +1,41 @@
+# agenix rules: which keys can decrypt each secret. Run agenix from this directory.
+#
+# Secrets are grouped by application. When an application moves to another node,
+# change the host in its group and re-encrypt: `agenix -r`.
 let
-  # Get these with: ssh-keyscan -t ed25519 <hostname>
-  # Paste only the key portion (third field on the line).
-  main-node = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0rRSmoyEn8ed8LKuN+ZSXlcDm1ND+KeCPDnLlNFsPD";
+  # Host keys: ssh-keyscan -t ed25519 <host>, third field only.
+  # A reinstall (nixos-anywhere) generates a new host key; update it here and run `agenix -r`.
+  media-node   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0rRSmoyEn8ed8LKuN+ZSXlcDm1ND+KeCPDnLlNFsPD";
+  # The former freds-node. Same machine and key, as long as it isn't reinstalled.
+  harness-node = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEF08su0Yh9/eJyc+aVlEqGSipVIK20xAbxfxH4P00KO";
+  # Kiosk (no secrets).
+  nuc3-node    = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN05lofs5Q0X+JobbGG6UMdyEy7pBo5ECcxfTTaoaOFc";
 
-  # Add media-node host keys here as you provision them:
-  # la-node  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA REPLACE";
-  # roc-node = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA REPLACE";
-
-  # Your personal key — allows you to re-encrypt secrets from your machine.
+  # Your personal key — lets you edit and re-encrypt secrets from your machine.
   fred = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIME9Bmh6fg68kew2hciqg+gKIqhw0/vBB76i7UQlkAIE";
-  # media node 1
-  freds-node = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEF08su0Yh9/eJyc+aVlEqGSipVIK20xAbxfxH4P00KO";
-  # media node 2
-  nuc3-node = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN05lofs5Q0X+JobbGG6UMdyEy7pBo5ECcxfTTaoaOFc";
 
-  allNodes = [ main-node freds-node nuc3-node ];
+  on = host: [ fred host ];
 in
 {
-  "cloudflare-tunnel-jellyfin.age".publicKeys          = [ fred main-node ];
-  "cloudflare-tunnel-cinemafred-origin.age".publicKeys = [ fred main-node ];
-  "cloudflare-tunnel-cinemafred-app.age".publicKeys    = [ fred main-node ];
-  "postgres-cinemafred-password.age".publicKeys        = [ fred main-node ];
-  "cloudflare-tunnel-docmost.age".publicKeys           = [ fred main-node ];
-  "postgres-docmost-password.age".publicKeys           = [ fred main-node ];
-  "docmost-env.age".publicKeys                         = [ fred main-node ];
-  "dream-trader-runner-env.age".publicKeys             = [ fred main-node ];
-  "cloudflare-tunnel-portfolio.age".publicKeys         = [ fred main-node ];
+  # jellyfin
+  "cloudflare-tunnel-jellyfin.age".publicKeys          = on media-node;
+
+  # cinemafred
+  "cloudflare-tunnel-cinemafred-origin.age".publicKeys = on media-node;
+  "cloudflare-tunnel-cinemafred-app.age".publicKeys    = on media-node;
+  "postgres-cinemafred-password.age".publicKeys        = on media-node;
+
+  # portfolio
+  "cloudflare-tunnel-portfolio.age".publicKeys         = on media-node;
+
+  # harness (see applications/harness/README.md for both)
+  "harness-env.age".publicKeys                         = on harness-node;
+  "cloudflare-tunnel-harness.age".publicKeys           = on harness-node;
+
+  # dream-trader (retired)
+  "dream-trader-runner-env.age".publicKeys             = on media-node;
+
+  # docmost (retired; cloudflare-tunnel-docmost.age was deleted)
+  "postgres-docmost-password.age".publicKeys           = on media-node;
+  "docmost-env.age".publicKeys                         = on media-node;
 }

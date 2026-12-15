@@ -3,17 +3,21 @@
 # Portfolio site (github.com/alfredricker/alfred-com): Express serving the static
 # pages, plus /api/music, which plays a random track from musicDirs.
 #
+# The site's pages are hosted on Cloudflare; only /api/music/* is public from here,
+# through the `portfolio` tunnel (see README.md). Everything is on the tailnet at
+# http://<host>:<port>.
+#
 # Each album folder is bind-mounted read-only at /music/<folder name> inside the
 # service's own mount namespace, and /data is hidden. The service runs as a
 # throwaway DynamicUser, so it can read those folders (world-readable files only)
 # and nothing else on the data drive.
 
 let
-  cfg = config.services.portfolio;
+  cfg = config.applications.portfolio;
   mountFor = dir: "/music/${baseNameOf dir}";
 in
 {
-  options.services.portfolio = {
+  options.applications.portfolio = {
     enable = lib.mkEnableOption "the portfolio site";
 
     package = lib.mkOption {
@@ -36,7 +40,7 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [{
       assertion = lib.allUnique (map baseNameOf cfg.musicDirs);
-      message   = "services.portfolio.musicDirs: folder names must be unique (each is mounted at /music/<name>).";
+      message   = "applications.portfolio.musicDirs: folder names must be unique (each is mounted at /music/<name>).";
     }];
 
     systemd.services.portfolio = {
@@ -80,6 +84,12 @@ in
         SystemCallFilter        = [ "@system-service" "~@privileged" ];
         UMask                   = "0077";
       };
+    };
+
+    # Only the music API; every other path gets the tunnel's 404 default.
+    cluster.tunnels.portfolio.ingress."music-origin.alfredricker.com" = {
+      service = "http://127.0.0.1:${toString cfg.port}";
+      path    = "^/api/music/";
     };
   };
 }

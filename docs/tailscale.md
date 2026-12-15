@@ -17,7 +17,7 @@ peer-to-peer and never passes through Tailscale's infrastructure.
 If two devices can't punch through NAT directly, traffic relays through Tailscale's
 DERP servers. Direct connection is always attempted first.
 
-MagicDNS gives each device a stable hostname (`main-node.tailnet-name.ts.net`) so
+MagicDNS gives each device a stable hostname (`media-node.tailnet-name.ts.net`) so
 you never need to track IP addresses.
 
 ---

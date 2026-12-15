@@ -1,4 +1,4 @@
-# Hardware configuration for media-node-1 (Intel NUC8i3BEH)
+# Hardware configuration for media-node, formerly main-node (Intel NUC8i3BEH)
 #
 # After first deploy, regenerate with:
 #   nixos-generate-config --show-hardware-config
@@ -18,8 +18,7 @@
   boot.kernelModules = [ "kvm-intel" ];
 
   # ── Network ───────────────────────────────────────────────────────────────
-  # Static IP so main-node is always reachable at a known address and can't
-  # be confused with a media-node during deploys.
+  # Static IP so media-node is always reachable at a known address.
   networking.interfaces.eno1 = {
     useDHCP = false;
     ipv4.addresses = [{ address = "10.0.0.64"; prefixLength = 24; }];

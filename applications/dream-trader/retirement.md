@@ -1,5 +1,7 @@
 # Dream Trader retirement
 
+> main-node was renamed media-node on 2026-12-15. This is a historical record, so it keeps the old name.
+
 Dream Trader was deprecated on main-node on 2026-09-28. If the project resumes,
 it will run on another server. The `dream-trader/` modules are still imported
 by `main-node.nix`, but every unit they define is masked (`enable = false`), so
@@ -99,7 +101,7 @@ check the Alpaca paper dashboard for open orders before revoking anything.
 
 3. **Research and code.** Copy `/srv/dream-trader/research/`. Don't copy the
    releases or pystats. Rebuild both from the dream-trader repo with
-   `scripts/deploy.sh --migrate` (see [deploy-dream-trader.md](deploy-dream-trader.md)),
+   `scripts/deploy.sh --migrate` (see [deploy-dream-trader.md](README.md)),
    and recreate the pystats venv on the new host. Skip `.cache`.
 
 4. **Secret.** Add the new host's key to `dream-trader-runner-env.age` in
@@ -116,7 +118,7 @@ check the Alpaca paper dashboard for open orders before revoking anything.
    7.8 GiB shared with other services, so re-derive it for the new box. Keep
    `ENGINE_MAX_BAR_MEMORY_MB` in step with the worker's `MemoryMax`.
 
-6. Run the acceptance checks in [deploy-dream-trader.md](deploy-dream-trader.md)
+6. Run the acceptance checks in [deploy-dream-trader.md](README.md)
    on the new host, then point the desktop Wails app's DSN at it.
 
 ## Cleanup on main-node
@@ -141,7 +143,7 @@ first, then delete the data.
      That's why it wasn't done during deprecation.
    - `secrets/secrets.nix`: remove the `dream-trader-runner-env.age` entry and
      delete the file. Keep the plaintext somewhere safe if it's still needed.
-   - Mark [deploy-dream-trader.md](deploy-dream-trader.md) as historical.
+   - Mark [deploy-dream-trader.md](README.md) as historical.
 
 2. **Deploy**, then verify postgresql, cinemafred and portfolio are active and
    `systemctl --failed` is empty.

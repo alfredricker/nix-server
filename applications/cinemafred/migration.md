@@ -1,5 +1,7 @@
 # CinemaFred: R2 + Neon → Self-Hosted Migration
 
+> main-node was renamed media-node on 2026-12-15. This is a historical record, so it keeps the old name.
+
 Migrating cinemafred from Cloudflare R2 (media) and Neon (Postgres) to main-node local storage and PostgreSQL 16.
 
 ---

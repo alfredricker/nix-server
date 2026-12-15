@@ -1,6 +1,10 @@
 { config, pkgs, lib, ... }:
 
-# KDE Plasma Bigscreen desktop for TV-attached nodes (Wayland via SDDM).
+# TV kiosk: KDE Plasma Bigscreen (Wayland via SDDM) with app launchers for Jellyfin,
+# CinemaFred, YouTube and Twitch, driven by a Flirc-programmed remote.
+#
+# Every machine under `kiosks` in flake.nix gets this instead of applications. To
+# turn a NUC into a TV box, add it there and follow docs/deploy-kiosk.md.
 
 let
   jellyfinTVApp = pkgs.symlinkJoin {
@@ -166,11 +170,24 @@ let
       '';
 in
 {
+  # ── Remote control ────────────────────────────────────────────────────────
+  # flirc package is unfree-licensed.
+  nixpkgs.config.allowUnfree = true;
+
+  # Flirc USB IR dongle — used to program the universal remote for TV control.
+  hardware.flirc.enable = true;
+
+  # Prevent USB autosuspend from resetting the dongle into a bad state,
+  # which otherwise looks like the remote randomly losing its programming.
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="20a0", TEST=="power/control", ATTR{power/control}="on"
+  '';
+
   # ── Jellyfin TV client ────────────────────────────────────────────────────
   #
   # Runs locally on each desktop node so login sessions are per-node and
   # accounts added on one node don't appear on others.
-  # Connects to main-node's Jellyfin server over Tailscale.
+  # Connects to media-node's Jellyfin server over Tailscale.
   users.users.jellyfin-tv = {
     isSystemUser = true;
     group        = "jellyfin-tv";
@@ -189,8 +206,8 @@ in
     environment = {
       NODE_ENV            = "production";
       PORT                = "3001";
-      JELLYFIN_URL        = "http://main-node:8096";
-      PUBLIC_JELLYFIN_URL = "http://main-node:8096";
+      JELLYFIN_URL        = "http://media-node:8096";
+      PUBLIC_JELLYFIN_URL = "http://media-node:8096";
       DATA_DIR            = "/srv/jellyfin-tv";
     };
     serviceConfig = {

@@ -1,5 +1,7 @@
 # Docmost retirement
 
+> main-node was renamed media-node on 2026-12-15. This is a historical record, so it keeps the old name.
+
 The desired main-node configuration removes Docmost, its dedicated Redis,
 password initialization service, runtime secrets, and the Cloudflare tunnel
 for `wiki.demi-labs.com`. PostgreSQL remains for CinemaFred and dream-trader.
@@ -65,4 +67,4 @@ The retirement build using that same lock is:
 The repository lock is unchanged. Both the existing-package build and the
 current-lock build succeeded.
 
-The historical setup is documented in [deploy-docmost.md](deploy-docmost.md).
+The historical setup is documented in [deploy-docmost.md](README.md).

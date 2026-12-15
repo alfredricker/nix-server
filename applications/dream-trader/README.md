@@ -1,13 +1,14 @@
 # Deploy — Dream Trader
 
-> **Deprecated on main-node 2026-09-28.** Every Dream Trader unit is masked;
-> the database, market data and releases are retained. See
-> [retire-dream-trader.md](retire-dream-trader.md) for what's left on the
+> **Deprecated on main-node (now media-node) 2026-09-28.** No host enables the
+> module (`applications.dream-trader.enable`), so none of its units, its user or its
+> secret exist anymore. The database, market data and releases are still on
+> media-node. See [retirement.md](retirement.md) for what's left on the
 > server and the migration/cleanup procedure. The rest of this page describes
 > the setup as it ran.
 
 Dream Trader (paper-trading bot: Go runner/worker/watchdog + a Python/FastAPI
-stats engine) runs natively on main-node under a dedicated `dream-trader`
+stats engine) runs natively on media-node under a dedicated `dream-trader`
 system user — no container, same pattern as CinemaFred. Its Postgres database
 lives on this host's existing PostgreSQL instance, alongside cinemafred and
 docmost. None of these processes serve inbound traffic, so there's no
@@ -17,19 +18,19 @@ Cloudflare Tunnel involved.
 > project exhausted its compute-time quota and became unreachable, which took
 > the whole bot down (`dream-trader-worker` logging `exceeded the compute time
 > quota` on every queue claim). Since every process that touches the database
-> already runs on main-node, hosting it here removes the quota ceiling and
+> already runs on media-node, hosting it here removes the quota ceiling and
 > turns each query into a loopback call. See [§ Database](#database) below.
 
-Config lives in `dream-trader/` (one file per service, imported from
-`main-node.nix`):
+Config lives in this folder (one file per service), switched on with
+`applications.dream-trader.enable = true;` in a `hosts/<node>.nix`:
 
 | File | Owns |
 |---|---|
-| `dream-trader/default.nix` | user/group, directories, the one encrypted secret, and least-privilege runtime secret views |
-| `dream-trader/postgres.nix` | DB role passwords (`dream-trader-db-passwords.service`) + nightly backup service/timer |
-| `dream-trader/pystats.nix` | `dream-trader-pystats.service`, `/srv/dream-trader/pystats` |
-| `dream-trader/runner.nix` | consolidated `dream-trader.service` plus transient failure alert |
-| `dream-trader/discord-bridge.nix` | `dream-trader-discord-bridge.service` |
+| `default.nix` | user/group, directories, the one encrypted secret, and least-privilege runtime secret views |
+| `postgres.nix` | database, roles, pg_hba rules, DB role passwords (`dream-trader-db-passwords.service`) + nightly backup service/timer |
+| `pystats.nix` | `dream-trader-pystats.service`, `/srv/dream-trader/pystats` |
+| `runner.nix` | consolidated `dream-trader.service` plus transient failure alert |
+| `discord-bridge.nix` | `dream-trader-discord-bridge.service` |
 
 ---
 
@@ -95,7 +96,7 @@ must use the password in `DT_RUNNER_PW`.
 #### 3. Deploy the NixOS config
 
 ```bash
-nixos-rebuild switch --flake .#main-node --target-host root@main-node
+nixos-rebuild switch --flake .#media-node --target-host root@media-node
 ```
 
 This creates the `dream-trader` user, `/srv/dream-trader/{bin,pystats}`, the
@@ -118,20 +119,20 @@ GOOS=linux GOARCH=amd64 go build -ldflags "-X main.build=$GIT_SHA" -o build/depl
 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.build=$GIT_SHA" -o build/deploy/dream-trader-worker   ./cmd/worker
 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.build=$GIT_SHA" -o build/deploy/dream-trader-watchdog ./cmd/watchdog
 
-rsync -avz build/deploy/ root@main-node:/srv/dream-trader/bin/
-rsync -avz --exclude __pycache__ --exclude .venv pystats/ root@main-node:/srv/dream-trader/pystats/
+rsync -avz build/deploy/ root@media-node:/srv/dream-trader/bin/
+rsync -avz --exclude __pycache__ --exclude .venv pystats/ root@media-node:/srv/dream-trader/pystats/
 
-ssh root@main-node chown -R dream-trader:dream-trader /srv/dream-trader
-ssh root@main-node 'cd /srv/dream-trader/pystats && sudo -u dream-trader uv venv .venv && sudo -u dream-trader uv sync'
+ssh root@media-node chown -R dream-trader:dream-trader /srv/dream-trader
+ssh root@media-node 'cd /srv/dream-trader/pystats && sudo -u dream-trader uv venv .venv && sudo -u dream-trader uv sync'
 
-ssh root@main-node systemctl restart dream-trader-pystats dream-trader-runner dream-trader-worker
+ssh root@media-node systemctl restart dream-trader-pystats dream-trader-runner dream-trader-worker
 ```
 
 Check it started cleanly:
 
 ```bash
-ssh root@main-node systemctl status dream-trader-runner dream-trader-worker dream-trader-pystats
-ssh root@main-node journalctl -fu dream-trader-runner
+ssh root@media-node systemctl status dream-trader-runner dream-trader-worker dream-trader-pystats
+ssh root@media-node journalctl -fu dream-trader-runner
 ```
 
 ---
@@ -175,7 +176,7 @@ an `OnCalendar` timezone suffix rather than `timedatectl set-timezone`, which
 would've changed log timestamps for every other service on this host.
 
 Why the worker is capped at 3G/200% instead of the original 6G/300%: only
-~5GB RAM is free on main-node alongside Jellyfin/Docmost/CinemaFred/Postgres.
+~5GB RAM is free on media-node alongside Jellyfin/Docmost/CinemaFred/Postgres.
 6G would leave the kernel OOM-killer free to pick off one of those instead of
 containing a runaway worker job to itself.
 
@@ -191,9 +192,9 @@ containing a runaway worker job to itself.
 
 ### Database
 
-Declared in two places, because NixOS forces the split: the database and roles
-have to hang off `services.postgresql` in `main-node.nix`, while everything
-else (passwords, backups) lives in `dream-trader/postgres.nix`.
+Everything lives in `postgres.nix`: the database and roles (merged into the host's
+shared `services.postgresql`, see `applications/postgres.nix`), the pg_hba rules,
+role passwords and backups.
 
 | Role | Used by | Writes |
 |---|---|---|
@@ -211,8 +212,8 @@ passwords.
 Connecting by hand:
 
 ```bash
-ssh root@main-node 'sudo -u postgres psql dreamtrader'   # superuser, via peer auth
-psql "postgres://dreamtrader:PW@main-node:5432/dreamtrader?sslmode=disable"  # from your laptop, over Tailscale
+ssh root@media-node 'sudo -u postgres psql dreamtrader'   # superuser, via peer auth
+psql "postgres://dreamtrader:PW@media-node:5432/dreamtrader?sslmode=disable"  # from your laptop, over Tailscale
 ```
 
 `sslmode=disable` is deliberate: loopback needs no TLS, and the Tailscale path
@@ -223,7 +224,7 @@ is already WireGuard-encrypted. Port 5432 is reachable only over
 Restoring a backup:
 
 ```bash
-ssh root@main-node
+ssh root@media-node
 sudo -u postgres createdb dreamtrader_restore
 sudo -u postgres pg_restore -d dreamtrader_restore --no-owner --no-privileges \
   /data/backups/dream-trader/dreamtrader-YYYY-MM-DD.dump

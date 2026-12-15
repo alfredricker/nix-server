@@ -2,11 +2,11 @@
 #   hostname  – this node's hostname
 { config, pkgs, lib, hostname, ... }:
 
-# Applies to every node in the cluster (main-node and media-nodes).
-# Node-specific services live in main-node.nix or media-node.nix.
+# Applies to every node in the cluster, servers and kiosks alike.
+# What a server runs is in hosts/<node>.nix and applications/; kiosks get kiosk.nix.
 
 {
-  # ── GPU (Intel UHD / Iris Plus on all NUC8s) ──────────────────────────────
+  # ── GPU (Intel UHD / Iris Plus on every node) ──────────────────────────────
   hardware.graphics = {
     enable        = true;
     extraPackages = with pkgs; [ intel-media-driver ];
