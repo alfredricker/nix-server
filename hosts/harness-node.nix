@@ -9,7 +9,7 @@
   applications.harness = {
     enable = true;
     # Placeholder: set this to the real public hostname before routing the tunnel.
-    domain = "harness.rotomodo.com";
+    domain = "rotomodo.com";
   };
 
   # ── Packages ──────────────────────────────────────────────────────────────
