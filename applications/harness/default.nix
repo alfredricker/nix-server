@@ -9,6 +9,8 @@
 # built and loaded by ./deploy.sh in the harness repo; see README.md.
 #
 # Public: https://<domain> through the `harness` tunnel. Elasticsearch stays on loopback.
+#
+# staging.nix adds the team's shared staging data (applications.harness.staging).
 { config, lib, pkgs, ... }:
 
 let
@@ -30,16 +32,11 @@ let
     HARNESS_PUBLIC_URL       = "https://${cfg.domain}";
   };
 
-  # Mints a developer's Elasticsearch API key for their namespace; see dev-key.sh.
-  devKey = pkgs.writeShellApplication {
-    name          = "harness-dev-key";
-    runtimeInputs = [ pkgs.curl pkgs.jq ];
-    text          = builtins.readFile ./dev-key.sh;
-  };
-
   containerUnits = map (name: "podman-harness-${name}.service") [ "elasticsearch" "app" "watchdog" ];
 in
 {
+  imports = [ ./staging.nix ];
+
   options.applications.harness = {
     enable = lib.mkEnableOption "the Harness production stack";
 
@@ -53,16 +50,6 @@ in
       type        = lib.types.port;
       default     = 8080;
       description = "Loopback port the app is published on (the tunnel's target).";
-    };
-
-    devTunnelKeys = lib.mkOption {
-      type        = lib.types.listOf lib.types.str;
-      default     = [ ];
-      description = ''
-        SSH public keys that may open a tunnel to Elasticsearch as harness-tunnel, and do
-        nothing else (no shell, no other forward). Developers also need an API key for their
-        namespace: sudo harness-dev-key <namespace>.
-      '';
     };
 
     appImage = lib.mkOption {
@@ -335,29 +322,6 @@ in
         echo "R2 credentials loaded; repository ${cfg.snapshots.repository} -> $R2_BUCKET/elasticsearch, policy ${cfg.snapshots.policy}"
       '';
     };
-
-    # ── Developer access to Elasticsearch ───────────────────────────────────
-    # ssh -N -L 9201:127.0.0.1:9200 harness-tunnel@harness-node (build/dev's prod-tunnel
-    # service). The key options and the Match block both pin it to that one forward, so a
-    # developer's key never gets a shell here, and ES still wants their own API key.
-    users.groups.harness-tunnel = { };
-    users.users.harness-tunnel = {
-      isSystemUser = true;
-      group        = "harness-tunnel";
-      openssh.authorizedKeys.keys =
-        map (k: ''restrict,port-forwarding,permitopen="127.0.0.1:9200" ${k}'') cfg.devTunnelKeys;
-    };
-    services.openssh.extraConfig = ''
-      Match User harness-tunnel
-        AllowTcpForwarding local
-        PermitOpen 127.0.0.1:9200
-        AllowAgentForwarding no
-        AllowStreamLocalForwarding no
-        X11Forwarding no
-        PermitTTY no
-        ForceCommand ${pkgs.coreutils}/bin/false
-    '';
-    environment.systemPackages = [ devKey ];
 
     # ── Tunnel ──────────────────────────────────────────────────────────────
     cluster.tunnels.harness.ingress.${cfg.domain} = "http://127.0.0.1:${toString cfg.port}";

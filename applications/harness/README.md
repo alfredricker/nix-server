@@ -12,7 +12,7 @@ run by NixOS as Podman containers on harness-node. Postgres is external (PlanetS
 | | |
 |---|---|
 | Public | `https://<domain>` → tunnel `harness` → `127.0.0.1:8080`. Set `domain` in `hosts/harness-node.nix`. |
-| Not public | Elasticsearch (loopback only; use an SSH tunnel: `ssh -L 9200:localhost:9200 fred@harness-node`) |
+| Not public | Elasticsearch (loopback only; admins: `ssh -L 9200:localhost:9200 fred@harness-node`) |
 | Secrets | `harness-env.age`, `harness-r2.age`, `cloudflare-tunnel-harness.age` |
 | State | `/var/lib/harness/elasticsearch` (indices + cluster state). Everything else is in Postgres or R2. |
 
@@ -128,19 +128,30 @@ sudo podman ps
 Bump Elasticsearch by changing `applications.harness.elasticsearch.version` and
 redeploying the system. Heap and memory limit are options there too.
 
-## Developer access to Elasticsearch
+## Staging
 
-A developer's local harness (`build/dev` in the harness repo) can use production
-Elasticsearch, in their own namespace, through an SSH tunnel:
+`staging.nix` (`applications.harness.staging.enable`) runs the team's shared staging data
+next to production, sharing nothing with it (own containers, network, volumes, passwords):
 
-- **Tunnel:** their public key goes in `applications.harness.devTunnelKeys`
-  (hosts/harness-node.nix), then redeploy. It logs in as `harness-tunnel`, which can forward
-  to `127.0.0.1:9200` and nothing else: no shell, no other port. Off the tailnet, share
-  harness-node with them in Tailscale too; SSH isn't reachable otherwise.
-- **API key:** `ssh fred@harness-node sudo harness-dev-key <namespace>` prints a key
-  reaching only `harness-*-<namespace>` (default lifetime 180d). `u-*` (accounts) and
-  `sim-*` (scenarios) are refused.
-  `sudo harness-dev-key --list` shows the active ones and
-  `sudo harness-dev-key --revoke <namespace>` ends one.
+| Container (systemd unit) | Port (loopback and tailnet) | State |
+|---|---|---|
+| `harness-staging-elasticsearch` | 9210 | `/var/lib/harness-staging/elasticsearch` (512m heap, 1.5g limit) |
+| `harness-staging-postgres` | 5434 | `/var/lib/harness-staging/postgres` |
 
-Offboarding: remove the key from `devTunnelKeys`, redeploy, and revoke their API key.
+Developers run their branch's app and CLI locally against it (`build/staging` and
+`HARNESS_ENV=staging` in the harness repo). The containers bind loopback;
+`harness-staging-serve` exposes both ports on the tailnet with `tailscale serve`, so only
+tailnet devices (and people harness-node is shared with in Tailscale) reach them. The
+passwords are generated on first start in `/var/lib/harness-staging/secrets/`.
+
+```bash
+sudo harness-staging env      # the block a developer pastes into build/staging/env/.env
+sudo harness-staging status   # containers, indices, tailnet forwards
+```
+
+Onboarding a developer: share harness-node with them in Tailscale if they aren't on the
+tailnet, and send them the `env` block. Offboarding: unshare the node. The passwords are
+shared by the team, so rotating means wiping staging: stop the units, delete
+`/var/lib/harness-staging`, restart them, and hand out the new block.
+
+Production is never reached this way: developers use it as users, through its website.
