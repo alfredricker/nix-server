@@ -13,6 +13,8 @@ let
 
   # Your personal key — lets you edit and re-encrypt secrets from your machine.
   fred = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIME9Bmh6fg68kew2hciqg+gKIqhw0/vBB76i7UQlkAIE";
+  # macbook
+  fred-macbook = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJarM8wfoqEHWlhumkh6a5LrVgm2LjMSyEfhgTrWKw8h";
 
   on = host: [ fred host ];
 in

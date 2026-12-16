@@ -51,7 +51,8 @@
     isNormalUser = true;
     extraGroups  = [ "wheel" ];
     openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIME9Bmh6fg68kew2hciqg+gKIqhw0/vBB76i7UQlkAIE alfred.ricker7@gmail.com"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIME9Bmh6fg68kew2hciqg+gKIqhw0/vBB76i7UQlkAIE alfred.ricker7@gmail.com" # nix desktop
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJarM8wfoqEHWlhumkh6a5LrVgm2LjMSyEfhgTrWKw8h alfred.ricker7@gmail.com" # macbook
     ];
   };
 
