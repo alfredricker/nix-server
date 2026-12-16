@@ -74,7 +74,7 @@ Reach for `cluster.tunnels` for public routes and `services.postgresql` +
 ```bash
 nix flake check                                   # build every server + VM tests
 nixos-rebuild switch --flake .#media-node --target-host fred@media-node --use-remote-sudo
-applications/harness/deploy.sh                    # ship new harness images
+(cd ~/Projects/rotomodo/harness && ./deploy.sh)   # ship new harness images
 ```
 
 More in [docs/update.md](docs/update.md) and [docs/deploy-node.md](docs/deploy-node.md).

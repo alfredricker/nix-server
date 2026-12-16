@@ -32,6 +32,7 @@ in
 
   # harness (see applications/harness/README.md for both)
   "harness-env.age".publicKeys                         = on harness-node;
+  "harness-r2.age".publicKeys                          = on harness-node;
   "cloudflare-tunnel-harness.age".publicKeys           = on harness-node;
 
   # dream-trader (retired)

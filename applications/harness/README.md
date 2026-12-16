@@ -13,7 +13,7 @@ run by NixOS as Podman containers on harness-node. Postgres is external (PlanetS
 |---|---|
 | Public | `https://<domain>` → tunnel `harness` → `127.0.0.1:8080`. Set `domain` in `hosts/harness-node.nix`. |
 | Not public | Elasticsearch (loopback only; use an SSH tunnel: `ssh -L 9200:localhost:9200 fred@harness-node`) |
-| Secrets | `harness-env.age`, `cloudflare-tunnel-harness.age` |
+| Secrets | `harness-env.age`, `harness-r2.age`, `cloudflare-tunnel-harness.age` |
 | State | `/var/lib/harness/elasticsearch` (indices + cluster state). Everything else is in Postgres or R2. |
 
 ## Why Elasticsearch runs in a container
@@ -50,12 +50,12 @@ server reads `DATABASE_URL`, not `HARNESS_DATABASE_URL`.
 | `ELASTIC_PASSWORD` | yes | all three (ES bootstraps the `elastic` user with it) |
 | `SMTP_*`, `OPENROUTER_API_KEY`, `LIQUID_API_KEY`, `EXA_API_KEY`, other app settings | as needed | app |
 | `DATABASE_MAX_CONNECTIONS` (10), `ELASTIC_USERNAME` (elastic) | no | app (+ watchdog) |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | for snapshots | ES keystore only |
-| `ES_SETTING_*` (e.g. `ES_SETTING_S3_CLIENT_DEFAULT_ENDPOINT`) | for snapshots | ES node settings |
+| `ES_SETTING_*` | no | ES node settings |
 | `WATCHDOG_HEARTBEAT_URL`, `ES_SNAPSHOT_*`, `ES_SLM_*`, `WATCHDOG_*` | no | watchdog |
 
-`harness-secrets.service` splits the file so that each container only gets its own
-part. These are fixed in Nix, and a value in the secret can't override them:
+The R2 credentials are not in this file but in `harness-r2.age` (step 5), so the app can
+never receive them. `harness-secrets.service` splits the two files so that each container
+only gets its own part. These are fixed in Nix, and a value in the secret can't override them:
 `ALLOW_FILE_SYSTEM_ACCESS=0`, `HARNESS_REQUIRE_ACCOUNTS=1`, `HARNESS_DEV=0`, `IP`, `PORT`,
 `ES_URL`, `HARNESS_LEDGER`, `HARNESS_PUBLIC_URL` (from `domain`).
 
@@ -82,31 +82,44 @@ because their images aren't on the node yet.
 
 ### 4. Ship the images
 
+From the harness repo (the deploy script lives there, next to the Dockerfiles):
+
 ```bash
-applications/harness/deploy.sh             # builds in ~/Projects/rotomodo/harness, loads over ssh
+cd ~/Projects/rotomodo/harness && ./deploy.sh   # builds for amd64, loads over ssh, restarts
 ```
 
-### 5. Snapshots to R2 (once)
+### 5. Snapshots to R2
 
-With `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` and
-`ES_SETTING_S3_CLIENT_DEFAULT_ENDPOINT=<account_id>.r2.cloudflarestorage.com` in the
-secret, `harness-es-keystore.service` loads the credentials into the ES keystore after
-every start. The container is recreated on each start, so keys added by hand with
-`elasticsearch-keystore` would be lost. Then register the repository and policy
-once; both persist in the data directory:
+`harness-r2.age` holds `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` (format: `build/prod/env/r2.env.example` in the harness repo; the
+keys need Object Read & Write on that bucket only). To change it:
 
 ```bash
-ssh -L 9200:localhost:9200 fred@harness-node
-curl -u elastic:$ELASTIC_PASSWORD -X PUT localhost:9200/_snapshot/r2 -H 'content-type: application/json' \
-  -d '{"type":"s3","settings":{"bucket":"<bucket>","path_style_access":true}}'
-curl -u elastic:$ELASTIC_PASSWORD -X PUT localhost:9200/_slm/policy/daily-r2 -H 'content-type: application/json' \
-  -d '{"schedule":"0 30 3 * * ?","name":"<daily-{now/d}>","repository":"r2","retention":{"expire_after":"14d"}}'
+cd secrets && nix run github:ryantm/agenix -- -e harness-r2.age
+```
+
+Nothing else to do by hand. The endpoint becomes ES's `s3.client.default.endpoint`
+(no region or path-style setting is needed with R2). After every ES start,
+`harness-es-keystore.service` loads the keys into the keystore (the container is
+recreated on each start, so keys added by hand with `elasticsearch-keystore` would be
+lost), reloads them, and registers repository `r2` (`<bucket>/elasticsearch`, verified,
+so a wrong bucket or key fails the unit) and SLM policy `daily-r2` (03:30 UTC, kept 14 days,
+at least 3, global state included so a restore brings back API keys). Schedule and
+retention are `applications.harness.snapshots.*` options. The watchdog warns once the
+newest snapshot is over 26 hours old.
+
+Restore (into an empty cluster, e.g. a fresh node; over the SSH tunnel):
+
+```bash
+curl -u elastic:$ELASTIC_PASSWORD 'localhost:9200/_snapshot/r2/_all?order=desc&size=5'
+curl -u elastic:$ELASTIC_PASSWORD -X POST 'localhost:9200/_snapshot/r2/<snapshot>/_restore' \
+  -H 'content-type: application/json' -d '{"include_global_state":true,"feature_states":["security"]}'
 ```
 
 ## Day to day
 
 ```bash
-applications/harness/deploy.sh                          # new app/watchdog images
+(cd ~/Projects/rotomodo/harness && ./deploy.sh)          # new app/watchdog images
 journalctl -u podman-harness-app -f                      # logs (all containers log to journald)
 systemctl status 'podman-harness-*' harness-es-keystore
 sudo podman ps

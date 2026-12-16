@@ -6,7 +6,7 @@
 #   harness-watchdog        rotomodo/harness-watchdog (ES health + R2 snapshot freshness)
 #
 # Postgres is external (PlanetScale), so it isn't here. The app and watchdog images are
-# built from the harness repo and loaded with ./deploy.sh; see README.md.
+# built and loaded by ./deploy.sh in the harness repo; see README.md.
 #
 # Public: https://<domain> through the `harness` tunnel. Elasticsearch stays on loopback.
 { config, lib, pkgs, ... }:
@@ -75,6 +75,23 @@ in
         description = "Container memory limit. 1280m was OOM-killed under highlighting load.";
       };
     };
+
+    # Snapshots to R2. The bucket and keys come from the harness-r2 secret. The
+    # watchdog checks ES_SNAPSHOT_REPO / ES_SLM_POLICY, which default to r2 / daily-r2.
+    snapshots = {
+      repository = lib.mkOption { type = lib.types.str; default = "r2"; };
+      policy     = lib.mkOption { type = lib.types.str; default = "daily-r2"; };
+      schedule   = lib.mkOption {
+        type        = lib.types.str;
+        default     = "0 30 3 * * ?";
+        description = "SLM cron (UTC).";
+      };
+      retention  = lib.mkOption {
+        type        = lib.types.str;
+        default     = "14d";
+        description = "Snapshots older than this are deleted, keeping at least the last 3.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -92,11 +109,19 @@ in
     ];
 
     # ── Secrets ─────────────────────────────────────────────────────────────
-    # One env file (see README.md for its variables). harness-secrets splits it so
-    # each container only receives what it needs.
+    # harness-env: the app's env file (see README.md for its variables).
+    # harness-r2: the R2 snapshot credentials, kept apart so they can never reach the
+    # app; only Elasticsearch's keystore gets them.
+    # harness-secrets splits them so each container only receives what it needs.
     age.secrets."harness-env" = {
       file  = ../../secrets/harness-env.age;
       path  = "/run/secrets/harness-env";
+      owner = "root";
+      mode  = "0400";
+    };
+    age.secrets."harness-r2" = {
+      file  = ../../secrets/harness-r2.age;
+      path  = "/run/secrets/harness-r2";
       owner = "root";
       mode  = "0400";
     };
@@ -139,7 +164,18 @@ in
         emit '%s=%s\n' ${envDir}/app.env           '.' '^(R2_|ES_SETTING_|WATCHDOG_)|^(${lib.concatStringsSep "|" (lib.attrNames appLocked)})$'
         emit '%s=%s\n' ${envDir}/elasticsearch.env '^(ELASTIC_PASSWORD|ES_SETTING_.*)$'
         emit '%s=%s\n' ${envDir}/watchdog.env      '^(ELASTIC_USERNAME|ELASTIC_PASSWORD|ES_SNAPSHOT_.*|ES_SLM_.*|WATCHDOG_.*)$'
-        emit '%s=%q\n' ${envDir}/keystore.env      '^(ELASTIC_PASSWORD|R2_ACCESS_KEY_ID|R2_SECRET_ACCESS_KEY)$'
+
+        # R2 (R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). The
+        # endpoint is a node setting, read only at startup; the rest is for the keystore.
+        unset R2_ENDPOINT R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+        set -a
+        . /run/secrets/harness-r2
+        set +a
+        if [ -n "''${R2_ENDPOINT:-}" ]; then
+          printf 'ES_SETTING_S3_CLIENT_DEFAULT_ENDPOINT=%s\n' "$R2_ENDPOINT" >> ${envDir}/elasticsearch.env
+        fi
+        names="ELASTIC_PASSWORD R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY"
+        emit '%s=%q\n' ${envDir}/keystore.env      '.'
         ${pkgs.coreutils}/bin/chmod 0400 ${envDir}/*.env
       '';
     };
@@ -228,15 +264,17 @@ in
       };
     };
 
-    # ── Snapshot credentials ────────────────────────────────────────────────
+    # ── Snapshots to R2 ─────────────────────────────────────────────────────
     # The keystore lives in the container's writable layer, and oci-containers
     # recreates the container on every start, so keystore entries added by hand
-    # vanish on the next restart. This puts the R2 credentials back after each start
-    # and reloads them (S3 client credentials are reloadable secure settings).
-    # The `r2` repository and the `daily-r2` SLM policy live in the cluster state
-    # under /var/lib/harness and only need registering once (README.md).
+    # vanish on the next restart. This puts the R2 credentials back after each start,
+    # reloads them (S3 client credentials are reloadable secure settings), and
+    # registers the `r2` repository and `daily-r2` SLM policy. Those two persist in
+    # the cluster state anyway; re-registering them each start keeps them as declared
+    # here. Verified against R2 with ES 9.6: the endpoint is the only client setting
+    # it needs (no region, no path-style access).
     systemd.services.harness-es-keystore = {
-      description = "Load R2 snapshot credentials into the Elasticsearch keystore";
+      description = "Load R2 snapshot credentials into Elasticsearch and register the snapshot policy";
       after       = [ "podman-harness-elasticsearch.service" ];
       requires    = [ "podman-harness-elasticsearch.service" ];
       partOf      = [ "podman-harness-elasticsearch.service" ];
@@ -250,17 +288,34 @@ in
         set -a
         . ${envDir}/keystore.env
         set +a
-        if [ -z "''${R2_ACCESS_KEY_ID:-}" ] || [ -z "''${R2_SECRET_ACCESS_KEY:-}" ]; then
-          echo "R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY not set; snapshots to R2 are not configured"
+        if [ -z "''${R2_ACCESS_KEY_ID:-}" ] || [ -z "''${R2_SECRET_ACCESS_KEY:-}" ] || [ -z "''${R2_BUCKET:-}" ]; then
+          echo "harness-r2 lacks R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY or R2_BUCKET; snapshots to R2 are not configured"
           exit 0
         fi
         printf '%s' "$R2_ACCESS_KEY_ID" | \
           ${podman} exec -i harness-elasticsearch bin/elasticsearch-keystore add -f -x s3.client.default.access_key
         printf '%s' "$R2_SECRET_ACCESS_KEY" | \
           ${podman} exec -i harness-elasticsearch bin/elasticsearch-keystore add -f -x s3.client.default.secret_key
-        ${pkgs.curl}/bin/curl -fsS -u "elastic:$ELASTIC_PASSWORD" -X POST \
-          http://127.0.0.1:9200/_nodes/reload_secure_settings >/dev/null
-        echo "R2 credentials loaded"
+
+        es() { # method path [json]; prints Elasticsearch's error if it refuses
+          local out
+          out=$(${pkgs.curl}/bin/curl -sS --fail-with-body -u "elastic:$ELASTIC_PASSWORD" -X "$1" \
+            "http://127.0.0.1:9200$2" -H 'content-type: application/json' ''${3:+-d "$3"}) \
+            || { echo "$1 $2 failed: $out" >&2; return 1; }
+        }
+        es POST /_nodes/reload_secure_settings
+        # verify=true: fails here, visibly, if the bucket or keys are wrong.
+        es PUT '/_snapshot/${cfg.snapshots.repository}?verify=true' \
+          "{\"type\":\"s3\",\"settings\":{\"bucket\":\"$R2_BUCKET\",\"base_path\":\"elasticsearch\"}}"
+        # Global state too, so a restore brings back the security index (API keys).
+        es PUT '/_slm/policy/${cfg.snapshots.policy}' '${builtins.toJSON {
+          schedule   = cfg.snapshots.schedule;
+          name       = "<daily-{now/d}>";
+          repository = cfg.snapshots.repository;
+          config.include_global_state = true;
+          retention  = { expire_after = cfg.snapshots.retention; min_count = 3; max_count = 30; };
+        }}'
+        echo "R2 credentials loaded; repository ${cfg.snapshots.repository} -> $R2_BUCKET/elasticsearch, policy ${cfg.snapshots.policy}"
       '';
     };
 
