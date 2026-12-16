@@ -127,3 +127,20 @@ sudo podman ps
 
 Bump Elasticsearch by changing `applications.harness.elasticsearch.version` and
 redeploying the system. Heap and memory limit are options there too.
+
+## Developer access to Elasticsearch
+
+A developer's local harness (`build/dev` in the harness repo) can use production
+Elasticsearch, in their own namespace, through an SSH tunnel:
+
+- **Tunnel:** their public key goes in `applications.harness.devTunnelKeys`
+  (hosts/harness-node.nix), then redeploy. It logs in as `harness-tunnel`, which can forward
+  to `127.0.0.1:9200` and nothing else: no shell, no other port. Off the tailnet, share
+  harness-node with them in Tailscale too; SSH isn't reachable otherwise.
+- **API key:** `ssh fred@harness-node sudo harness-dev-key <namespace>` prints a key
+  reaching only `harness-*-<namespace>` (default lifetime 180d). `u-*` (accounts) and
+  `sim-*` (scenarios) are refused.
+  `sudo harness-dev-key --list` shows the active ones and
+  `sudo harness-dev-key --revoke <namespace>` ends one.
+
+Offboarding: remove the key from `devTunnelKeys`, redeploy, and revoke their API key.
