@@ -10,7 +10,7 @@
     enable = true;
     # Placeholder: set this to the real public hostname before routing the tunnel.
     domain = "rotomodo.com";
-    # Shared staging data for developers' local apps, on the tailnet (see README.md).
+    # staging.<domain>: any branch, its own data, rotomodo.com accounts (see README.md).
     staging.enable = true;
   };
 

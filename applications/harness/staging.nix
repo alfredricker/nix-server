@@ -1,49 +1,90 @@
-# Harness staging: the team's shared Elasticsearch and Postgres for branch work. Developers
-# run their branch's app and CLI on their own machine (build/staging in the harness repo,
-# HARNESS_ENV=staging) against these, over the tailnet. Nothing here touches production's
-# containers, data, network or secrets.
+# Harness staging: a second, smaller copy of the stack for unstable work, at
+# https://<staging.domain> through the same `harness` tunnel. It shares nothing with
+# production but the model, search and mail keys (sharedSettings): its own containers,
+# podman network, data, passwords and image (rotomodo/harness-app:staging, shipped by
+# `./deploy.sh --staging` in the harness repo, from any branch).
 #
-#   harness-staging-elasticsearch   127.0.0.1:<esPort>, served on the tailnet at the same port
-#   harness-staging-postgres        127.0.0.1:<pgPort>, likewise
+#   harness-staging-elasticsearch   127.0.0.1:<esPort>   (loopback: admins only)
+#   harness-staging-postgres        no port (sudo podman exec -it harness-staging-postgres psql -U harness)
+#   harness-staging-app             127.0.0.1:<port>     (the tunnel's target)
 #
-# Both bind loopback only; `tailscale serve` forwards their ports on the tailnet, so they
-# are reachable from tailnet devices (and people harness-node is shared with) and nowhere
-# else. Their passwords are generated on the node the first time; `sudo harness-staging env`
-# prints the block a developer pastes into build/staging/env/.env.
+# Sign-up is limited to signupDomains. Developers reach staging data only as signed-in users:
+# the website, or a desktop app or CLI signed in to it (its /es proxy). `sudo harness-staging
+# diff|pull|push` carries the team's accounts, agents and data between it and production.
 { config, lib, pkgs, ... }:
 
 let
-  cfg       = config.applications.harness.staging;
+  parent    = config.applications.harness;
+  cfg       = parent.staging;
   podman    = "${config.virtualisation.podman.package}/bin/podman";
-  tailscale = "${pkgs.tailscale}/bin/tailscale";
+  network   = "harness-staging";
   stateDir  = "/var/lib/harness-staging";
   secretDir = "${stateDir}/secrets";
-  units     = map (n: "podman-harness-staging-${n}.service") [ "elasticsearch" "postgres" ];
+  envDir    = "/run/harness-staging";
+  units     = map (n: "podman-harness-staging-${n}.service") [ "elasticsearch" "postgres" "app" ];
+
+  # Fixed here so nothing in a secret can loosen them; as production's, but for staging.
+  appLocked = {
+    ALLOW_FILE_SYSTEM_ACCESS = "0";
+    HARNESS_REQUIRE_ACCOUNTS = "1";
+    HARNESS_DEV              = "0";
+    IP                       = "0.0.0.0";
+    PORT                     = "8080";
+    ES_URL                   = "http://harness-staging-elasticsearch:9200";
+    HARNESS_LEDGER           = "/tmp/harness/usage_ledger.json";
+    HARNESS_PUBLIC_URL       = "https://${cfg.domain}";
+    HARNESS_SIGNUP_DOMAINS   = lib.concatStringsSep "," cfg.signupDomains;
+  };
 
   stagingCli = pkgs.writeShellApplication {
     name          = "harness-staging";
-    runtimeInputs = [ pkgs.curl pkgs.jq pkgs.tailscale pkgs.coreutils ];
+    runtimeInputs = [ pkgs.curl pkgs.coreutils pkgs.gnused ];
     text = ''
       ES_PORT=${toString cfg.esPort}
-      PG_PORT=${toString cfg.pgPort}
       SECRETS=${secretDir}
+      ENV_DIR=${envDir}
+      PODMAN=${podman}
+      # The sync runs from production's image: the build production is on.
+      SYNC_IMAGE=${parent.appImage}
     '' + builtins.readFile ./staging.sh;
   };
 in
 {
   options.applications.harness.staging = {
-    enable = lib.mkEnableOption "the shared Harness staging Elasticsearch and Postgres";
+    enable = lib.mkEnableOption "Harness staging (its own app, Elasticsearch and Postgres)";
 
-    esPort = lib.mkOption {
-      type        = lib.types.port;
-      default     = 9210;
-      description = "Port of staging Elasticsearch, on loopback and on the tailnet.";
+    domain = lib.mkOption {
+      type        = lib.types.str;
+      default     = "staging.${parent.domain}";
+      defaultText = lib.literalExpression ''"staging.''${applications.harness.domain}"'';
+      description = "Public hostname, routed to the staging app by the `harness` tunnel.";
     };
 
-    pgPort = lib.mkOption {
-      type        = lib.types.port;
-      default     = 5434;
-      description = "Port of staging Postgres, on loopback and on the tailnet.";
+    signupDomains = lib.mkOption {
+      type        = lib.types.listOf lib.types.str;
+      default     = [ parent.domain ];
+      defaultText = lib.literalExpression "[ applications.harness.domain ]";
+      description = "Only emails at these domains may make an account on staging.";
+    };
+
+    sharedSettings = lib.mkOption {
+      type        = lib.types.listOf lib.types.str;
+      default     = [
+        "OPENROUTER_API_KEY" "LIQUID_API_KEY" "EXA_API_KEY"
+        "SMTP_HOST" "SMTP_PORT" "SMTP_FROM" "SMTP_TLS" "SMTP_USERNAME" "SMTP_PASSWORD"
+      ];
+      description = ''
+        Variables of production's harness-env secret that staging's app gets too. Only
+        these: production's database, Elasticsearch and anything else never reach staging.
+      '';
+    };
+
+    port   = lib.mkOption { type = lib.types.port; default = 8081; description = "Loopback port of the staging app."; };
+    esPort = lib.mkOption { type = lib.types.port; default = 9210; description = "Loopback port of staging Elasticsearch."; };
+
+    appImage = lib.mkOption {
+      type    = lib.types.str;
+      default = "docker.io/rotomodo/harness-app:staging";
     };
 
     postgresVersion = lib.mkOption {
@@ -56,7 +97,7 @@ in
       heap = lib.mkOption {
         type        = lib.types.str;
         default     = "512m";
-        description = "JVM heap. Staging holds a few developers' agents, not production's load.";
+        description = "JVM heap. Staging holds the team's agents, not production's load.";
       };
       memoryLimit = lib.mkOption {
         type    = lib.types.str;
@@ -65,18 +106,19 @@ in
     };
   };
 
-  config = lib.mkIf (config.applications.harness.enable && cfg.enable) {
+  config = lib.mkIf (parent.enable && cfg.enable) {
     systemd.tmpfiles.rules = [
       "d ${stateDir}                0755 root root -"
       "d ${stateDir}/elasticsearch  0770 1000 0    -"
-      # The postgres image's entrypoint chowns this to its own user (999) on first start.
-      "d ${stateDir}/postgres       0700 root root -"
+      # The postgres image's user (999) must get into the mount itself to make PGDATA in it.
+      "d ${stateDir}/postgres       0700 999  999  -"
     ];
 
-    # One random password each, made once and kept with the data they protect: ES and
-    # Postgres only take them on first initialization, so they must outlive a redeploy.
+    # Staging's own passwords are made once and kept with the data they protect (ES and
+    # Postgres only take them when first initialized). The app's env file is rebuilt on
+    # every start from them and the shared settings of production's secret.
     systemd.services.harness-staging-secrets = {
-      description = "Generate the Harness staging passwords (once)";
+      description = "Harness staging passwords and app env";
       before      = units;
       requiredBy  = units;
       serviceConfig = {
@@ -86,15 +128,34 @@ in
       script = ''
         set -euo pipefail
         umask 077
-        ${pkgs.coreutils}/bin/install -d -m 0700 ${secretDir}
+        ${pkgs.coreutils}/bin/install -d -m 0700 ${secretDir} ${envDir}
         pw() { ${pkgs.openssl}/bin/openssl rand -hex 24; }
         [ -s ${secretDir}/elasticsearch.env ] || printf 'ELASTIC_PASSWORD=%s\n' "$(pw)" > ${secretDir}/elasticsearch.env
         [ -s ${secretDir}/postgres.env ]      || printf 'POSTGRES_PASSWORD=%s\n' "$(pw)" > ${secretDir}/postgres.env
-        ${pkgs.coreutils}/bin/chmod 0400 ${secretDir}/*.env
+
+        # In a subshell, so production's other values never reach this script's environment.
+        shared=$(
+          set -a
+          . /run/secrets/harness-env
+          set +a
+          for n in ${lib.concatStringsSep " " cfg.sharedSettings}; do
+            [ -n "''${!n:-}" ] && printf '%s=%s\n' "$n" "''${!n}"
+          done
+          true
+        )
+        . ${secretDir}/elasticsearch.env
+        . ${secretDir}/postgres.env
+        # podman's --env-file takes values literally, so this file is unquoted.
+        {
+          printf '%s\n' "$shared"
+          printf 'ELASTIC_USERNAME=elastic\nELASTIC_PASSWORD=%s\n' "$ELASTIC_PASSWORD"
+          printf 'DATABASE_URL=postgres://harness:%s@harness-staging-postgres:5432/harness\n' "$POSTGRES_PASSWORD"
+        } > ${envDir}/app.env
+        ${pkgs.coreutils}/bin/chmod 0400 ${secretDir}/*.env ${envDir}/app.env
       '';
     };
 
-    # Their own network, so staging can't reach production's containers by name.
+    # Its own network: staging can't reach production's containers by name.
     systemd.services.harness-staging-network = {
       description = "Podman network for Harness staging";
       before      = units;
@@ -103,13 +164,13 @@ in
         Type            = "oneshot";
         RemainAfterExit = true;
       };
-      script = "${podman} network exists harness-staging || ${podman} network create harness-staging";
+      script = "${podman} network exists ${network} || ${podman} network create ${network}";
     };
 
     virtualisation.oci-containers.containers = {
       harness-staging-elasticsearch = {
-        image    = "docker.elastic.co/elasticsearch/elasticsearch:${config.applications.harness.elasticsearch.version}";
-        networks = [ "harness-staging" ];
+        image    = "docker.elastic.co/elasticsearch/elasticsearch:${parent.elasticsearch.version}";
+        networks = [ network ];
         ports    = [ "127.0.0.1:${toString cfg.esPort}:9200" ];
         volumes  = [ "${stateDir}/elasticsearch:/usr/share/elasticsearch/data" ];
         environment = {
@@ -135,8 +196,7 @@ in
 
       harness-staging-postgres = {
         image    = "docker.io/library/postgres:${cfg.postgresVersion}";
-        networks = [ "harness-staging" ];
-        ports    = [ "127.0.0.1:${toString cfg.pgPort}:5432" ];
+        networks = [ network ];
         volumes  = [ "${stateDir}/postgres:/var/lib/postgresql/data" ];
         environment = {
           POSTGRES_USER = "harness";
@@ -154,29 +214,28 @@ in
           "--health-start-period=10s"
         ];
       };
+
+      harness-staging-app = {
+        image     = cfg.appImage;
+        pull      = "never";  # loaded by deploy.sh --staging
+        dependsOn = [ "harness-staging-elasticsearch" "harness-staging-postgres" ];
+        networks  = [ network ];
+        ports     = [ "127.0.0.1:${toString cfg.port}:8080" ];
+        user      = "65532:65532";
+        environment = appLocked;
+        environmentFiles = [ "${envDir}/app.env" ];
+        capabilities.ALL = false;
+        extraOptions = [
+          "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m"
+          "--read-only"
+          "--security-opt=no-new-privileges"
+          "--pids-limit=256"
+          "--memory=768m"
+        ];
+      };
     };
 
-    # The tailnet side: tailscaled forwards each port to the loopback one. Serve config
-    # lives in tailscaled's state, so stopping this unit (or disabling staging) turns the
-    # forwards off again.
-    systemd.services.harness-staging-serve = {
-      description = "Serve Harness staging Elasticsearch and Postgres on the tailnet";
-      after       = [ "tailscaled.service" "tailscale-login.service" ] ++ units;
-      wants       = [ "tailscaled.service" ];
-      wantedBy    = [ "multi-user.target" ];
-      serviceConfig = {
-        Type            = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        ${tailscale} serve --bg --yes --tcp ${toString cfg.esPort} tcp://127.0.0.1:${toString cfg.esPort}
-        ${tailscale} serve --bg --yes --tcp ${toString cfg.pgPort} tcp://127.0.0.1:${toString cfg.pgPort}
-      '';
-      preStop = ''
-        ${tailscale} serve --tcp ${toString cfg.esPort} off || true
-        ${tailscale} serve --tcp ${toString cfg.pgPort} off || true
-      '';
-    };
+    cluster.tunnels.harness.ingress.${cfg.domain} = "http://127.0.0.1:${toString cfg.port}";
 
     environment.systemPackages = [ stagingCli ];
   };

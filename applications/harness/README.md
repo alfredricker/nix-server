@@ -130,28 +130,45 @@ redeploying the system. Heap and memory limit are options there too.
 
 ## Staging
 
-`staging.nix` (`applications.harness.staging.enable`) runs the team's shared staging data
-next to production, sharing nothing with it (own containers, network, volumes, passwords):
+`staging.nix` (`applications.harness.staging.enable`) runs a second, smaller stack for
+unstable work at `https://staging.<domain>`, through the same `harness` tunnel. It shares
+nothing with production except the model, search and mail keys
+(`staging.sharedSettings`, copied out of `harness-env` by name; production's database and
+Elasticsearch settings never reach it):
 
-| Container (systemd unit) | Port (loopback and tailnet) | State |
+| Container (systemd unit) | Loopback port | State |
 |---|---|---|
+| `harness-staging-app` | 8081 (the tunnel's target) | image `rotomodo/harness-app:staging`, from `./deploy.sh --staging` (any branch) |
 | `harness-staging-elasticsearch` | 9210 | `/var/lib/harness-staging/elasticsearch` (512m heap, 1.5g limit) |
-| `harness-staging-postgres` | 5434 | `/var/lib/harness-staging/postgres` |
+| `harness-staging-postgres` | none (`podman exec … psql`) | `/var/lib/harness-staging/postgres` |
 
-Developers run their branch's app and CLI locally against it (`build/staging` and
-`HARNESS_ENV=staging` in the harness repo). The containers bind loopback;
-`harness-staging-serve` exposes both ports on the tailnet with `tailscale serve`, so only
-tailnet devices (and people harness-node is shared with in Tailscale) reach them. The
-passwords are generated on first start in `/var/lib/harness-staging/secrets/`.
+Only emails at `staging.signupDomains` (default: the main domain) can make an account.
+Developers reach staging only as signed-in users: the website, the desktop app signed in to
+it, or the CLI (`HARNESS_ENV=staging harness login`). Its own passwords are generated on
+first start in `/var/lib/harness-staging/secrets/` and never leave the node. A deploy that
+changes a mapping is safe: the app upgrades every account's indices when it starts.
+
+First time: route the hostname to the tunnel, deploy this, then ship the image:
 
 ```bash
-sudo harness-staging env      # the block a developer pastes into build/staging/env/.env
-sudo harness-staging status   # containers, indices, tailnet forwards
+cloudflared tunnel route dns harness staging.<domain>
+cd ~/Projects/rotomodo/harness && ./deploy.sh --staging
 ```
 
-Onboarding a developer: share harness-node with them in Tailscale if they aren't on the
-tailnet, and send them the `env` block. Offboarding: unshare the node. The passwords are
-shared by the team, so rotating means wiping staging: stop the units, delete
-`/var/lib/harness-staging`, restart them, and hand out the new block.
+```bash
+sudo harness-staging status              # containers and indices
+sudo harness-staging diff                # what each side has that the other lacks
+sudo harness-staging pull                # production -> staging
+sudo harness-staging push                # staging -> production (shows the plan, asks first)
+```
 
-Production is never reached this way: developers use it as users, through its website.
+`pull` and `push` carry the `@rotomodo.com` accounts (`--domain` for others), their
+personal agents, their organizations and those organizations' agents, with the
+Elasticsearch data of each. They never delete; by default they only add what the other side
+lacks, and `--overwrite` also replaces agents and documents that differ. An organization
+with members outside the domain keeps its shared data where it is. Both sides must be on
+the same migrations and index schemas (deploy the same build), or nothing is written. It
+runs from production's image, so it needs a production deploy that includes `crates/sync`.
+
+To wipe staging: stop the `podman-harness-staging-*` units, delete `/var/lib/harness-staging`,
+redeploy (or restart the units).
